@@ -4,6 +4,9 @@ inputs:
   category:
     description: HACS repository category
     required: true
+  ignore:
+    description: Space-separated HACS checks to skip
+    default: ""
   comment:
     description: Post validation results as a pull request comment
     default: "false"
