@@ -7,7 +7,7 @@
 
 # WU Wind Compass Card (Home Assistant)
 
-A Lovelace custom card that shows **wind direction** as a **compass with a wedge pointer** and a **segmented band**, with i18n support (**EN/CZ**) and a built-in **GUI editor**.
+A Lovelace custom card that shows **wind direction** as a **compass with a wedge pointer** and a **segmented band**, with support for 15 languages and a built-in **GUI editor**.
 
 ![WU Wind Compass Card](images/screenshot.png)
 
@@ -70,7 +70,7 @@ type: custom:wu-wind-compass-card
 name: Wind
 entity_direction: sensor.wind_bearing
 entity_speed: sensor.wind_speed
-language: auto   # auto/en/cs (auto uses HA language / browser)
+language: auto   # follow Home Assistant
 size: 240
 wedge_width_deg: 22.5
 smooth_deg: 2
@@ -93,8 +93,8 @@ speed_color: var(--secondary-text-color)
 | `entity_speed` | string | — | Optional sensor with wind speed. |
 | `speed_unit` | string | — | Optional unit override (e.g. `m/s`, `km/h`). If not set, unit is read from the speed entity. |
 | `show_speed` | boolean | `true` | Show speed text under the center label. |
-| `name` | string | `Wind` | Card header. |
-| `language` | string | auto | `auto`, `en`, or `cs`. Use `auto` (or omit) for HA/browser detection. |
+| `name` | string | Localized “Wind” | Custom titles are preserved. |
+| `language` | string | auto | `auto` or a supported language code. Use `auto` (or omit) for HA/browser detection. |
 | `size` | number | `220` | Card SVG size (px). |
 | `wedge_width_deg` | number | `22.5` | Pointer wedge width in degrees. |
 | `smooth_deg` | number | `0` | If non-zero, keeps last direction if change is smaller than this threshold. |
@@ -115,6 +115,26 @@ speed_color: var(--secondary-text-color)
 - Speed is formatted with up to one decimal using the card language. The unit defaults to `unit_of_measurement`.
 - If wind direction is unavailable, the card still shows a valid speed reading.
 - The configured compass size is its maximum width. The compass scales down in narrower dashboard columns.
+
+## Supported languages
+
+English (`en`), German (`de`), Dutch (`nl`), French (`fr`), Spanish (`es`),
+Italian (`it`), Polish (`pl`), Czech (`cs`), Swedish (`sv`), European Portuguese
+(`pt`), Brazilian Portuguese (`pt-BR`), Norwegian Bokmål (`nb`), Danish (`da`),
+Finnish (`fi`) and Slovak (`sk`).
+
+With `language: auto` or no language setting, the card follows `hass.language`
+and updates when it changes. If unavailable, it checks the Home Assistant locale
+and then the browser language. Regional variants use the base language when
+there is no exact match. Unsupported languages and missing strings use English.
+An explicit language code overrides the card language. The editor always
+follows Home Assistant.
+
+### Updating translations
+
+Edit `translations/<code>.json`. Compass bearings start at north and advance
+clockwise in 22.5° steps. The outer labels use every second bearing.
+Run `npm run build` to embed translations in the HACS file.
 
 ## Development
 
@@ -138,6 +158,9 @@ This project is licensed under the [GNU General Public License, version 3 only](
 
 ## Changelog
 
+- **1.6.0**
+  - Added 15-language support for the card, editor and screen readers.
+  - Added English fallback and translation checks during the build.
 - **1.5.1**
   - Fixed the JavaScript load error in the 1.5.0 HACS file ([#3](https://github.com/VitisEK/wu-wind-compass-card/issues/3)).
   - Kept the visual editor open and editable during sensor updates ([#1](https://github.com/VitisEK/wu-wind-compass-card/issues/1)).

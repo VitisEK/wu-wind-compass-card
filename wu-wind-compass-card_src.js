@@ -5,40 +5,27 @@ var DEG2RAD = Math.PI / 180;
 const BAND_WIDTH = 16;
 
 // ===== i18n =====
-var I18N = {
-  en: {
-    card8: ['N','NE','E','SE','S','SW','W','NW'],
-    card16: ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'],
-    directions: ['north', 'north-northeast', 'northeast', 'east-northeast', 'east', 'east-southeast', 'southeast', 'south-southeast', 'south', 'south-southwest', 'southwest', 'west-southwest', 'west', 'west-northwest', 'northwest', 'north-northwest'],
-    direction: 'Wind direction', speed: 'Wind speed', unavailable: 'unavailable', colors: 'Colors',
-    fields: {
-      name: 'Title', entity_direction: 'Direction sensor', entity_speed: 'Speed sensor',
-      show_speed: 'Show wind speed', speed_unit: 'Speed unit override', language: 'Language',
-      size: 'Compass size', wedge_width_deg: 'Pointer width', smooth_deg: 'Direction smoothing',
-      font_center_px: 'Direction text size', font_labels_px: 'Compass label size', font_speed_px: 'Speed text size',
-      wedge_color: 'Pointer color', segment_color: 'Segment color', outer_stroke: 'Outer ring color',
-      label_color: 'Compass label color', center_text_color: 'Direction text color', speed_color: 'Speed text color',
-    },
-    auto: 'Automatic (Home Assistant language)',
-  },
-  cs: {
-    // 8-směrná růžice
-    card8: ['S','SV','V','JV','J','JZ','Z','SZ'],
-    // 16-směrná růžice (české zkratky)
-    card16: ['S','SSV','SV','VSV','V','VJV','JV','JJV','J','JJZ','JZ','ZJZ','Z','ZSZ','SZ','SSZ'],
-    directions: ['sever', 'severoseverovýchod', 'severovýchod', 'východoseverovýchod', 'východ', 'východojihovýchod', 'jihovýchod', 'jihojihovýchod', 'jih', 'jihojihozápad', 'jihozápad', 'západojihozápad', 'západ', 'západoseverozápad', 'severozápad', 'severoseverozápad'],
-    direction: 'Směr větru', speed: 'Rychlost větru', unavailable: 'nedostupný', colors: 'Barvy',
-    fields: {
-      name: 'Nadpis', entity_direction: 'Senzor směru', entity_speed: 'Senzor rychlosti',
-      show_speed: 'Zobrazit rychlost větru', speed_unit: 'Vlastní jednotka rychlosti', language: 'Jazyk',
-      size: 'Velikost kompasu', wedge_width_deg: 'Šířka šipky', smooth_deg: 'Vyhlazení směru',
-      font_center_px: 'Velikost textu směru', font_labels_px: 'Velikost popisků kompasu', font_speed_px: 'Velikost textu rychlosti',
-      wedge_color: 'Barva šipky', segment_color: 'Barva segmentů', outer_stroke: 'Barva vnějšího kruhu',
-      label_color: 'Barva popisků kompasu', center_text_color: 'Barva textu směru', speed_color: 'Barva textu rychlosti',
-    },
-    auto: 'Automaticky (jazyk Home Assistantu)',
+// The distribution build embeds these files for single-file HACS installs.
+const languages = 'en de nl fr es it pl cs sv pt pt-BR nb da fi sk'.split(' ');
+const I18N = Object.fromEntries(await Promise.all(languages.map(async lang => {
+  const response = await fetch(new URL(`./translations/${lang}.json`, import.meta.url));
+  return [lang, await response.json()];
+})));
+
+const languagesByTag = new Map(languages.map(code => [code.toLowerCase(), code]));
+const SPEED_FORMATS = {};
+for (const language of languages) {
+  const dict = I18N[language] ??= {};
+  for (const [key, fallback] of Object.entries(I18N.en)) {
+    if (Array.isArray(fallback)) {
+      dict[key] = fallback.map((value, i) => dict[key]?.[i]?.trim() || value);
+    } else if (!dict[key]?.trim()) {
+      dict[key] = fallback;
+    }
   }
-};
+  dict.card8 = dict.card16.filter((_, i) => i % 2 === 0);
+  SPEED_FORMATS[language] = new Intl.NumberFormat(language, { maximumFractionDigits: 1, useGrouping: false });
+}
 
 const COLORS = {
   wedge_color: { value: 'var(--accent-color)', picker: '#03a9f4' },
@@ -49,17 +36,14 @@ const COLORS = {
   speed_color: { value: 'var(--secondary-text-color)', picker: '#9e9e9e' },
 };
 
-const SPEED_FORMATS = {
-  en: new Intl.NumberFormat('en', { maximumFractionDigits: 1, useGrouping: false }),
-  cs: new Intl.NumberFormat('cs', { maximumFractionDigits: 1, useGrouping: false }),
-};
-
 function resolveLanguage(hass, configuredLanguage) {
+  hass ??= document.querySelector?.('home-assistant')?.hass;
   const override = typeof configuredLanguage === 'string' ? configuredLanguage.trim().toLowerCase() : '';
   const language = override && override !== 'auto'
     ? override
     : hass?.language || hass?.locale?.language || navigator.language || 'en';
-  return language.slice(0, 2).toLowerCase() === 'cs' ? 'cs' : 'en';
+  const tag = language.toLowerCase().replaceAll('_', '-');
+  return languagesByTag.get(tag) || languagesByTag.get(tag.split('-')[0]) || 'en';
 }
 
 function parseNumber(value) {
@@ -95,7 +79,7 @@ class WuWindCompassCard extends HTMLElement {
     this.attachShadow({ mode: 'open' });
   }
 
-  static get version() { return '1.5.1'; }
+  static get version() { return '1.6.0'; }
 
   // Lovelace GUI editor hooks
   static async getConfigElement() {
@@ -110,18 +94,18 @@ class WuWindCompassCard extends HTMLElement {
 
   setConfig(config) {
     if (!config || !config.entity_direction) {
-      throw new Error('entity_direction is required');
+      throw new Error(I18N[resolveLanguage(this._hass, config?.language)].required);
     }
 
     if (this._config?.entity_direction !== config.entity_direction) this._lastDir = null;
     this._config = {
-      name: config.name || 'Wind',
+      name: config.name,
       entity_direction: config.entity_direction,
       entity_speed: config.entity_speed || null,
       speed_unit: typeof config.speed_unit === 'string' ? config.speed_unit.trim() : '',
       show_speed: config.show_speed !== false,
       size: configNumber(config.size, 220, 52),
-      language: config.language || null, // 'en', 'cs' (auto if null)
+      language: config.language || null,
       // visual tuning
       wedge_width_deg: configNumber(config.wedge_width_deg, 22.5, 0.1, 359),
       smooth_deg: configNumber(config.smooth_deg, 0, 0, 180),
@@ -174,7 +158,11 @@ class WuWindCompassCard extends HTMLElement {
     if (!directionChanged && !languageChanged && !speedChanged) return;
 
     const strings = I18N[language];
-    if (languageChanged) this._renderLabels(strings.card8);
+    if (languageChanged) {
+      this._els.root.header = config.name || strings.wind;
+      this._els.svg.setAttribute('lang', language);
+      this._renderLabels(strings.card8);
+    }
     if (directionChanged) this._updateWedge(direction);
     const cardinal = direction === null ? null : Math.floor(((direction + 11.25) % 360) / 22.5);
     if (directionChanged || languageChanged) {
@@ -189,7 +177,7 @@ class WuWindCompassCard extends HTMLElement {
       if (speedText.textContent !== text) speedText.textContent = text;
     }
     const description = cardinal === null ? strings.unavailable : strings.directions[cardinal];
-    const speedDescription = speedText?.textContent ? `. ${strings.speed}: ${speedText.textContent}` : '';
+    const speedDescription = speedText?.textContent ? `. ${strings.speed_color}: ${speedText.textContent}` : '';
     const label = `${strings.direction}: ${description}${speedDescription}`;
     if (this._els.svg.getAttribute('aria-label') !== label) this._els.svg.setAttribute('aria-label', label);
   }
@@ -215,7 +203,7 @@ class WuWindCompassCard extends HTMLElement {
     var innerBandR = r - 18;   // radius of the segmented band
 
     var root = document.createElement('ha-card');
-    if (this._config.name) root.header = this._config.name;
+
 
     var style = document.createElement('style');
     style.textContent = `
@@ -309,7 +297,7 @@ class WuWindCompassCard extends HTMLElement {
     root.appendChild(style);
     root.appendChild(wrap);
 
-    this._els = { r, innerBandR, svg, wedge, center, speedT, labels };
+    this._els = { root, r, innerBandR, svg, wedge, center, speedT, labels };
     this._reading = undefined;
 
     this.shadowRoot.replaceChildren(root);
@@ -351,7 +339,7 @@ window.customCards = window.customCards || [];
 window.customCards.push({
   type: 'wu-wind-compass-card',
   name: 'WU Wind Compass Card',
-  description: 'Compass-style wind direction card with wedge & segmented band. i18n: en, cs',
+  get description() { return I18N[resolveLanguage()].description; },
 });
 
 // ========== Editor (GUI) ==========
@@ -393,8 +381,7 @@ class WuWindCompassCardEditor extends HTMLElement {
       { name: 'speed_unit', selector: { text: {} } },
       { name: 'language', selector: { select: { mode: 'dropdown', options: [
         { value: 'auto', label: strings.auto },
-        { value: 'cs', label: 'Čeština' },
-        { value: 'en', label: 'English' },
+        ...languages.map(value => ({ value, label: I18N[value].native })),
       ] } } },
       { name: 'size', selector: { number: { min: 140, max: 480, step: 10, mode: 'slider' } } },
       { name: 'wedge_width_deg', selector: { number: { min: 5, max: 90, step: 2.5, mode: 'slider' } } },
@@ -509,13 +496,14 @@ class WuWindCompassCardEditor extends HTMLElement {
     if (language === this._language) return;
     this._language = language;
     const strings = I18N[language];
-    this._form.computeLabel = (item) => strings.fields[item.name];
+    this._form.computeLabel = (item) => strings[item.name];
     this._form.schema = this._schema(strings);
     this._colorTitle.textContent = strings.colors;
     for (const { key, picker, field } of this._colorRows) {
-      picker.setAttribute('aria-label', strings.fields[key]);
-      field.label = strings.fields[key];
-      field.errorMessage = language === 'cs' ? 'Zadejte platnou barvu CSS.' : 'Enter a valid CSS color.';
+      picker.title = strings[key];
+      picker.setAttribute('aria-label', strings[key]);
+      field.label = strings[key];
+      field.errorMessage = strings.invalidColor;
     }
   }
 

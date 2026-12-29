@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: Check JavaScript, release artifact, and license
+      - name: Check translations, JavaScript, release artifact, and license
         run: |
           test -s LICENSE
           grep -Fxq '/*! SPDX-License-Identifier: GPL-3.0-only */' wu-wind-compass-card.js
