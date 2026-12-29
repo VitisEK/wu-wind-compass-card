@@ -112,7 +112,23 @@ speed_color: var(--secondary-text-color)
 
 - Direction is normalized to `[0..360)`.
 - The center label shows **16-point** cardinal text (localized), while the ring labels are **8-point** (localized).
-- Speed is formatted with 1 decimal and unit is auto-detected from `unit_of_measurement`.
+- Speed is formatted with up to one decimal using the card language. The unit defaults to `unit_of_measurement`.
+- If wind direction is unavailable, the card still shows a valid speed reading.
+- The configured compass size is its maximum width. The compass scales down in narrower dashboard columns.
+
+## Development
+
+Edit `wu-wind-compass-card_src.js` and regenerate the HACS file before committing:
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm test
+```
+
+## License
+
+This project is licensed under the [GNU General Public License, version 3 only](LICENSE) (`GPL-3.0-only`).
 
 ## Troubleshooting
 
@@ -121,6 +137,13 @@ speed_color: var(--secondary-text-color)
 - **Speed missing unit**: either ensure your speed sensor has `unit_of_measurement`, or set `speed_unit:`.
 
 ## Changelog
+
+- **1.5.1**
+  - Fixed the JavaScript load error in the 1.5.0 HACS file ([#3](https://github.com/VitisEK/wu-wind-compass-card/issues/3)).
+  - Kept the visual editor open and editable during sensor updates ([#1](https://github.com/VitisEK/wu-wind-compass-card/issues/1)).
+  - Reduced unnecessary rendering and made the compass fit narrow dashboard columns.
+  - Improved Czech and English localization, sensor validation, and handling of unavailable readings.
+  - Added reproducible builds, regression checks, and the GPL-3.0-only license.
 
 - **v1.5.0**
   - Added speed text color option (`speed_color`)

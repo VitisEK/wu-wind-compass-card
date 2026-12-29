@@ -1,0 +1,16 @@
+name: HACS validation
+description: Validate this repository using the pinned HACS Action image
+inputs:
+  category:
+    description: HACS repository category
+    required: true
+  comment:
+    description: Post validation results as a pull request comment
+    default: "false"
+  github_token:
+    description: Token for read-only access to repository metadata
+    default: ${{ github.token }}
+runs:
+  using: docker
+  # The upstream action manifest uses :main. Pin the container itself.
+  image: docker://ghcr.io/hacs/action@sha256:cd00fe11ceb74bd469c8511c32d37020c6bb42542d42d37a75be0878c28912a1
