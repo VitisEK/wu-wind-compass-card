@@ -1,20 +1,90 @@
+/*! SPDX-License-Identifier: GPL-3.0-only */
 'use strict';
 
 var DEG2RAD = Math.PI / 180;
+const BAND_WIDTH = 16;
 
 // ===== i18n =====
 var I18N = {
   en: {
     card8: ['N','NE','E','SE','S','SW','W','NW'],
-    card16: ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW']
+    card16: ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW'],
+    directions: ['north', 'north-northeast', 'northeast', 'east-northeast', 'east', 'east-southeast', 'southeast', 'south-southeast', 'south', 'south-southwest', 'southwest', 'west-southwest', 'west', 'west-northwest', 'northwest', 'north-northwest'],
+    direction: 'Wind direction', speed: 'Wind speed', unavailable: 'unavailable', colors: 'Colors',
+    fields: {
+      name: 'Title', entity_direction: 'Direction sensor', entity_speed: 'Speed sensor',
+      show_speed: 'Show wind speed', speed_unit: 'Speed unit override', language: 'Language',
+      size: 'Compass size', wedge_width_deg: 'Pointer width', smooth_deg: 'Direction smoothing',
+      font_center_px: 'Direction text size', font_labels_px: 'Compass label size', font_speed_px: 'Speed text size',
+      wedge_color: 'Pointer color', segment_color: 'Segment color', outer_stroke: 'Outer ring color',
+      label_color: 'Compass label color', center_text_color: 'Direction text color', speed_color: 'Speed text color',
+    },
+    auto: 'Automatic (Home Assistant language)',
   },
   cs: {
     // 8-směrná růžice
     card8: ['S','SV','V','JV','J','JZ','Z','SZ'],
     // 16-směrná růžice (české zkratky)
-    card16: ['S','SSV','SV','VSV','V','VJV','JV','JJV','J','JJZ','JZ','ZJZ','Z','ZSZ','SZ','SSZ']
+    card16: ['S','SSV','SV','VSV','V','VJV','JV','JJV','J','JJZ','JZ','ZJZ','Z','ZSZ','SZ','SSZ'],
+    directions: ['sever', 'severoseverovýchod', 'severovýchod', 'východoseverovýchod', 'východ', 'východojihovýchod', 'jihovýchod', 'jihojihovýchod', 'jih', 'jihojihozápad', 'jihozápad', 'západojihozápad', 'západ', 'západoseverozápad', 'severozápad', 'severoseverozápad'],
+    direction: 'Směr větru', speed: 'Rychlost větru', unavailable: 'nedostupný', colors: 'Barvy',
+    fields: {
+      name: 'Nadpis', entity_direction: 'Senzor směru', entity_speed: 'Senzor rychlosti',
+      show_speed: 'Zobrazit rychlost větru', speed_unit: 'Vlastní jednotka rychlosti', language: 'Jazyk',
+      size: 'Velikost kompasu', wedge_width_deg: 'Šířka šipky', smooth_deg: 'Vyhlazení směru',
+      font_center_px: 'Velikost textu směru', font_labels_px: 'Velikost popisků kompasu', font_speed_px: 'Velikost textu rychlosti',
+      wedge_color: 'Barva šipky', segment_color: 'Barva segmentů', outer_stroke: 'Barva vnějšího kruhu',
+      label_color: 'Barva popisků kompasu', center_text_color: 'Barva textu směru', speed_color: 'Barva textu rychlosti',
+    },
+    auto: 'Automaticky (jazyk Home Assistantu)',
   }
 };
+
+const COLORS = {
+  wedge_color: { value: 'var(--accent-color)', picker: '#03a9f4' },
+  segment_color: { value: 'rgba(3, 169, 244, 0.18)', picker: '#80d6f7' },
+  outer_stroke: { value: 'var(--ha-card-border-color, rgba(127,127,127,0.35))', picker: '#9e9e9e' },
+  label_color: { value: 'var(--secondary-text-color)', picker: '#9e9e9e' },
+  center_text_color: { value: 'var(--primary-text-color)', picker: '#ffffff' },
+  speed_color: { value: 'var(--secondary-text-color)', picker: '#9e9e9e' },
+};
+
+const SPEED_FORMATS = {
+  en: new Intl.NumberFormat('en', { maximumFractionDigits: 1, useGrouping: false }),
+  cs: new Intl.NumberFormat('cs', { maximumFractionDigits: 1, useGrouping: false }),
+};
+
+function resolveLanguage(hass, configuredLanguage) {
+  const override = typeof configuredLanguage === 'string' ? configuredLanguage.trim().toLowerCase() : '';
+  const language = override && override !== 'auto'
+    ? override
+    : hass?.language || hass?.locale?.language || navigator.language || 'en';
+  return language.slice(0, 2).toLowerCase() === 'cs' ? 'cs' : 'en';
+}
+
+function parseNumber(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+function configNumber(value, fallback, min, max = Infinity) {
+  const number = parseNumber(value);
+  return number !== null && number >= min && number <= max ? number : fallback;
+}
+
+function validColor(value) {
+  if (typeof value !== 'string') return false;
+  let color = value.trim();
+  // Validate theme references and their fallbacks before handing them to the color property.
+  while (/^var\(/i.test(color)) {
+    const variable = /^var\(\s*--[\w-]+\s*(?:,\s*([\s\S]+))?\)$/i.exec(color);
+    if (!variable) return false;
+    if (!variable[1]) return true;
+    color = variable[1].trim();
+  }
+  return Boolean(color) && CSS.supports('color', color);
+}
 
 class WuWindCompassCard extends HTMLElement {
   constructor() {
@@ -22,11 +92,10 @@ class WuWindCompassCard extends HTMLElement {
     this._config = null;
     this._hass = null;
     this._lastDir = null;
-    this._lang = 'en';
     this.attachShadow({ mode: 'open' });
   }
 
-  static get version() { return '1.5.0'; }
+  static get version() { return '1.5.1'; }
 
   // Lovelace GUI editor hooks
   static async getConfigElement() {
@@ -44,89 +113,85 @@ class WuWindCompassCard extends HTMLElement {
       throw new Error('entity_direction is required');
     }
 
+    if (this._config?.entity_direction !== config.entity_direction) this._lastDir = null;
     this._config = {
       name: config.name || 'Wind',
       entity_direction: config.entity_direction,
       entity_speed: config.entity_speed || null,
-      speed_unit: config.speed_unit || null,
+      speed_unit: typeof config.speed_unit === 'string' ? config.speed_unit.trim() : '',
       show_speed: config.show_speed !== false,
-      size: Number(config.size || 220),
+      size: configNumber(config.size, 220, 52),
       language: config.language || null, // 'en', 'cs' (auto if null)
       // visual tuning
-      outer_stroke: config.outer_stroke || 'var(--ha-card-border-color, rgba(127,127,127,0.35))',
-      segment_color: config.segment_color || 'rgba(3, 169, 244, 0.18)', // light blue, semi-transparent
-      label_color: config.label_color || 'var(--secondary-text-color)',
-      center_text_color: config.center_text_color || 'var(--primary-text-color)',
-      speed_color: config.speed_color || 'var(--secondary-text-color)',
-      wedge_color: config.wedge_color || 'var(--accent-color)',
-      wedge_width_deg: Number(config.wedge_width_deg || 22.5),
-      smooth_deg: Number(config.smooth_deg || 0),
+      wedge_width_deg: configNumber(config.wedge_width_deg, 22.5, 0.1, 359),
+      smooth_deg: configNumber(config.smooth_deg, 0, 0, 180),
       // fonts (slightly larger by default)
-      font_labels_px: Number(config.font_labels_px || 14),
-      font_center_px: Number(config.font_center_px || 28),
-      font_speed_px: Number(config.font_speed_px || 13)
+      font_labels_px: configNumber(config.font_labels_px, 14, 1),
+      font_center_px: configNumber(config.font_center_px, 28, 1),
+      font_speed_px: configNumber(config.font_speed_px, 13, 1)
     };
+    for (const [key, color] of Object.entries(COLORS)) {
+      this._config[key] = validColor(config[key]) ? config[key] : color.value;
+    }
 
     this._build();
+    this._updateFromHass();
   }
 
   getCardSize() { return 3; }
 
   set hass(hass) {
     this._hass = hass;
-    if (!this._config) return;
-
-    // Language auto-detect (HA locale → config override → browser)
-    var lang = this._resolveLang();
-    if (lang !== this._lang) {
-      this._lang = lang;
-      this._renderLabels();
-    }
-
-    var dirState = hass.states[this._config.entity_direction];
-    var speedState = this._config.entity_speed ? hass.states[this._config.entity_speed] : null;
-
-    var dir = this._parseNumber(dirState && dirState.state);
-    var spd = speedState ? this._parseNumber(speedState.state) : null;
-
-    var validDir = dir != null && isFinite(dir);
-    var norm = validDir ? ((dir % 360) + 360) % 360 : null;
-
-    var finalDir = norm;
-    if (this._config.smooth_deg && this._lastDir != null && norm != null) {
-      var delta = this._angleDelta(this._lastDir, norm);
-      if (Math.abs(delta) < this._config.smooth_deg) finalDir = this._lastDir;
-    }
-    if (finalDir != null) this._lastDir = finalDir;
-
-    this._update(finalDir, spd);
+    if (this._config) this._updateFromHass();
   }
 
-  // ===== helpers =====
-  _resolveLang() {
-    var cfg = (this._config && this._config.language) ? String(this._config.language).toLowerCase() : null;
-    var hassLang = this._hass && (this._hass.language || (this._hass.locale && this._hass.locale.language));
-    var navLang = (navigator && navigator.language) ? navigator.language : 'en';
-    var cand = (cfg || hassLang || navLang || 'en').slice(0,2).toLowerCase();
-    return I18N[cand] ? cand : 'en';
-  }
+  _updateFromHass() {
+    const config = this._config;
+    const states = this._hass?.states;
+    const directionState = states?.[config.entity_direction]?.state;
+    const speed = config.show_speed && config.entity_speed ? states?.[config.entity_speed] : undefined;
+    const speedState = speed?.state;
+    const unit = config.speed_unit || speed?.attributes?.unit_of_measurement || '';
+    const language = resolveLanguage(this._hass, config.language);
+    const previous = this._reading;
+    const languageChanged = previous?.language !== language;
+    const speedChanged = previous?.speedState !== speedState || previous?.unit !== unit;
 
-  _parseNumber(v) { if (v == null) return null; var n = Number(v); return isNaN(n) ? null : n; }
-  _angleDelta(a, b) { return ((b - a + 540) % 360) - 180; }
-  _cardinal16(deg) {
-    if (deg == null || !isFinite(deg)) return '—';
-    var idx = Math.floor(((deg + 11.25) % 360) / 22.5);
-    var dict = I18N[this._lang] || I18N.en;
-    return dict.card16[idx];
-  }
-  _formatSpeed(spd) {
-    if (spd == null || !isFinite(spd)) return '';
-    var unit = this._config.speed_unit;
-    if (!unit && this._hass && this._config.entity_speed) {
-      var st = this._hass.states[this._config.entity_speed];
-      if (st && st.attributes && st.attributes.unit_of_measurement) unit = st.attributes.unit_of_measurement;
+    if (previous && !languageChanged && !speedChanged && previous.directionState === directionState) return;
+
+    let direction = this._lastDir;
+    if (!previous || previous.directionState !== directionState) {
+      const degrees = parseNumber(directionState);
+      direction = degrees === null ? null : ((degrees % 360) + 360) % 360;
+      if (direction !== null && this._lastDir !== null) {
+        const delta = ((direction - this._lastDir + 540) % 360) - 180;
+        if (Math.abs(delta) < config.smooth_deg) direction = this._lastDir;
+      }
     }
-    return (Math.round(spd * 10) / 10) + (unit ? (' ' + unit) : '');
+    const directionChanged = !previous || direction !== this._lastDir;
+    this._lastDir = direction;
+    this._reading = { directionState, speedState, unit, language };
+    if (!directionChanged && !languageChanged && !speedChanged) return;
+
+    const strings = I18N[language];
+    if (languageChanged) this._renderLabels(strings.card8);
+    if (directionChanged) this._updateWedge(direction);
+    const cardinal = direction === null ? null : Math.floor(((direction + 11.25) % 360) / 22.5);
+    if (directionChanged || languageChanged) {
+      const label = cardinal === null ? '—' : strings.card16[cardinal];
+      if (this._els.center.textContent !== label) this._els.center.textContent = label;
+    }
+
+    const speedText = this._els.speedT;
+    if (speedText && (speedChanged || languageChanged)) {
+      const value = parseNumber(speedState);
+      const text = value === null ? '' : SPEED_FORMATS[language].format(value) + (unit ? ' ' + unit : '');
+      if (speedText.textContent !== text) speedText.textContent = text;
+    }
+    const description = cardinal === null ? strings.unavailable : strings.directions[cardinal];
+    const speedDescription = speedText?.textContent ? `. ${strings.speed}: ${speedText.textContent}` : '';
+    const label = `${strings.direction}: ${description}${speedDescription}`;
+    if (this._els.svg.getAttribute('aria-label') !== label) this._els.svg.setAttribute('aria-label', label);
   }
 
   _polar(cx, cy, r, deg) {
@@ -148,7 +213,6 @@ class WuWindCompassCard extends HTMLElement {
     var r = size / 2;
     var outerR = r - 6;        // outer ring radius
     var innerBandR = r - 18;   // radius of the segmented band
-    var bandWidth = 16;        // thickness of the segmented band
 
     var root = document.createElement('ha-card');
     if (this._config.name) root.header = this._config.name;
@@ -157,31 +221,35 @@ class WuWindCompassCard extends HTMLElement {
     style.textContent = `
       :host { display: block; }
       ha-card { padding: 8px 8px 6px; }
-      .wrap { position: relative; margin: 0 auto; height:${size}px; width:${size}px; }
-      svg { overflow: visible; }
-      .outer { fill: none; stroke: ${this._config.outer_stroke}; stroke-width: 2; }
-      .segment { fill: none; stroke: ${this._config.segment_color}; stroke-linecap: round; stroke-width: ${bandWidth}; }
-      .labels { fill: ${this._config.label_color}; font-size: ${this._config.font_labels_px}px; font-weight: 600; }
-      .centerText { fill: ${this._config.center_text_color}; font-size: ${this._config.font_center_px}px; font-weight: 700; text-anchor: middle; dominant-baseline: middle; }
-      .speed { fill: ${this._config.speed_color}; font-size: ${this._config.font_speed_px}px; text-anchor: middle; dominant-baseline: hanging; }
-      .wedge { fill: ${this._config.wedge_color}; opacity: 1; }
+      .wrap { width: 100%; margin: 0 auto; }
+      svg { display: block; width: 100%; height: auto; overflow: visible; }
+      .outer { fill: none; stroke: currentColor; stroke-width: 2; }
+      .segment { fill: none; stroke: currentColor; stroke-linecap: round; }
+      .labels { fill: currentColor; font-weight: 600; text-anchor: middle; }
+      .centerText { fill: currentColor; font-weight: 700; text-anchor: middle; dominant-baseline: middle; }
+      .speed { fill: currentColor; text-anchor: middle; dominant-baseline: hanging; }
+      .wedge { fill: currentColor; }
     `;
 
     var wrap = document.createElement('div');
     wrap.className = 'wrap';
+    wrap.style.maxWidth = size + 'px';
 
     var svgNS = 'http://www.w3.org/2000/svg';
     var svg = document.createElementNS(svgNS, 'svg');
     svg.setAttribute('viewBox', '0 0 ' + size + ' ' + size);
+    svg.setAttribute('role', 'img');
 
     // Outer circle (thin grey stroke)
     var outer = document.createElementNS(svgNS, 'circle');
     outer.setAttribute('cx', r); outer.setAttribute('cy', r); outer.setAttribute('r', outerR);
     outer.setAttribute('class', 'outer');
+    outer.style.color = this._config.outer_stroke;
     svg.appendChild(outer);
 
     // Segmented inner band (4 arcs)
     var segmentsG = document.createElementNS(svgNS, 'g');
+    segmentsG.style.color = this._config.segment_color;
     var gap = 6; // degrees gap around cardinal points
     for (var i = 0; i < 4; i++) {
       var start = i * 90 + gap;
@@ -190,6 +258,7 @@ class WuWindCompassCard extends HTMLElement {
       var path = document.createElementNS(svgNS, 'path');
       path.setAttribute('d', p);
       path.setAttribute('class', 'segment');
+      path.setAttribute('stroke-width', BAND_WIDTH);
       segmentsG.appendChild(path);
     }
     svg.appendChild(segmentsG);
@@ -197,74 +266,64 @@ class WuWindCompassCard extends HTMLElement {
     // Direction wedge (triangular pointer)
     var wedge = document.createElementNS(svgNS, 'path');
     wedge.setAttribute('class', 'wedge');
+    wedge.style.color = this._config.wedge_color;
     svg.appendChild(wedge);
 
     // Labels around band (8 directions)
     var labelsG = document.createElementNS(svgNS, 'g');
     labelsG.setAttribute('class', 'labels');
+    labelsG.style.color = this._config.label_color;
+    labelsG.style.fontSize = this._config.font_labels_px + 'px';
     svg.appendChild(labelsG);
+    const labels = Array.from({ length: 8 }, (_, index) => {
+      const [x, y] = this._polar(r, r, innerBandR, index * 45);
+      const text = document.createElementNS(svgNS, 'text');
+      text.setAttribute('x', x);
+      text.setAttribute('y', y + 2);
+      labelsG.appendChild(text);
+      return text;
+    });
 
     // Center big cardinal + optional speed
     var center = document.createElementNS(svgNS, 'text');
     center.setAttribute('x', r); center.setAttribute('y', r);
     center.setAttribute('class', 'centerText');
+    center.style.color = this._config.center_text_color;
+    center.style.fontSize = this._config.font_center_px + 'px';
     center.textContent = '—';
     svg.appendChild(center);
 
-    var speedT = document.createElementNS(svgNS, 'text');
-    speedT.setAttribute('x', r); speedT.setAttribute('y', r + (this._config.font_center_px * 0.65));
-    speedT.setAttribute('class', 'speed');
-    speedT.textContent = '';
-    if (this._config.show_speed) svg.appendChild(speedT);
+    let speedT = null;
+    if (this._config.show_speed) {
+      speedT = document.createElementNS(svgNS, 'text');
+      speedT.setAttribute('x', r);
+      speedT.setAttribute('y', r + (this._config.font_center_px * 0.65));
+      speedT.setAttribute('class', 'speed');
+      speedT.style.color = this._config.speed_color;
+      speedT.style.fontSize = this._config.font_speed_px + 'px';
+      svg.appendChild(speedT);
+    }
 
     wrap.appendChild(svg);
 
     root.appendChild(style);
     root.appendChild(wrap);
 
-    this._els = { r: r, innerBandR: innerBandR, bandWidth: bandWidth, wedge: wedge, center: center, speedT: speedT, labelsG: labelsG };
+    this._els = { r, innerBandR, svg, wedge, center, speedT, labels };
+    this._reading = undefined;
 
-    this.shadowRoot.innerHTML = '';
-    this.shadowRoot.appendChild(root);
-
-    // Initial labels
-    this._lang = this._resolveLang();
-    this._renderLabels();
+    this.shadowRoot.replaceChildren(root);
   }
 
-  _renderLabels() {
-    if (!this._els) return;
-    var r = this._els.r;
-    var lblR = this._els.innerBandR; // place roughly in the band
-    var labelsG = this._els.labelsG;
-    while (labelsG.firstChild) labelsG.removeChild(labelsG.firstChild);
-
-    var dict = I18N[this._lang] || I18N.en;
-    var card8 = dict.card8;
-
-    var svgNS = 'http://www.w3.org/2000/svg';
-    var angles = [0,45,90,135,180,225,270,315];
-    for (var i=0;i<8;i++) {
-      var t = card8[i];
-      var a = angles[i];
-      var p = this._polar(r, r, lblR, a);
-      var text = document.createElementNS(svgNS, 'text');
-      text.setAttribute('x', p[0]); text.setAttribute('y', p[1] + 2);
-      text.setAttribute('text-anchor', 'middle');
-      text.textContent = t;
-      labelsG.appendChild(text);
-    }
+  _renderLabels(card8) {
+    this._els.labels.forEach((text, index) => { text.textContent = card8[index]; });
   }
 
   // ===== update =====
-  _update(dir, speed) {
-    if (!this._els) return;
-    var r = this._els.r, innerBandR = this._els.innerBandR, bandWidth = this._els.bandWidth, wedge = this._els.wedge, center = this._els.center, speedT = this._els.speedT;
-
-    if (dir == null || !isFinite(dir)) {
-      center.textContent = '—';
-      if (speedT) speedT.textContent = '';
-      wedge.setAttribute('d', '');
+  _updateWedge(dir) {
+    const { r, innerBandR, wedge } = this._els;
+    if (dir === null) {
+      wedge.removeAttribute('d');
       return;
     }
 
@@ -272,20 +331,14 @@ class WuWindCompassCard extends HTMLElement {
     var w = this._config.wedge_width_deg;
     var a1 = dir - w/2;
     var a2 = dir + w/2;
-    var baseR = innerBandR - (bandWidth * 0.45);  // inner base of the triangle
-    var tipR  = innerBandR + (bandWidth * 0.8);   // tip extends a bit outside the band
+    var baseR = innerBandR - (BAND_WIDTH * 0.45);  // inner base of the triangle
+    var tipR  = innerBandR + (BAND_WIDTH * 0.8);   // tip extends a bit outside the band
 
     var p1 = this._polar(r, r, baseR, a1);
     var p2 = this._polar(r, r, tipR, dir);
     var p3 = this._polar(r, r, baseR, a2);
     var d = 'M ' + p1[0] + ' ' + p1[1] + ' L ' + p2[0] + ' ' + p2[1] + ' L ' + p3[0] + ' ' + p3[1] + ' Z';
     wedge.setAttribute('d', d);
-
-    // Center text (localized 16-point compass)
-    var label = this._cardinal16(dir);
-    center.textContent = label;
-
-    if (speedT) speedT.textContent = this._formatSpeed(speed);
   }
 }
 
@@ -305,42 +358,41 @@ window.customCards.push({
 class WuWindCompassCardEditor extends HTMLElement {
   constructor() {
     super();
-    this._helpers = null;
-    this._hass = null;
     this._config = {};
     this.attachShadow({ mode: 'open' });
   }
 
   set hass(hass) {
     this._hass = hass;
-    this._render();
+    if (!this._form) return;
+    this._form.hass = hass;
+    this._syncLanguage();
   }
 
   setConfig(config) {
     this._config = { ...config };
-    // Normalize language 'auto' -> null
     if (this._config.language === 'auto') delete this._config.language;
-    this._render();
+    if (this._form) this._syncConfig();
   }
 
   connectedCallback() {
-    this._load();
-  }
-
-  async _load() {
-    if (window.loadCardHelpers) {
-      try { this._helpers = await window.loadCardHelpers(); } catch (e) {}
+    if (!this._form) {
+      // HA can load its card form components lazily.
+      Promise.resolve().then(() => window.loadCardHelpers?.()).catch(() => {});
+      this._build();
     }
-    this._render();
+    this._syncConfig();
   }
 
-  _schema() {
+  _schema(strings) {
     return [
       { name: 'name', selector: { text: {} } },
       { name: 'entity_direction', required: true, selector: { entity: { domain: 'sensor' } } },
       { name: 'entity_speed', selector: { entity: { domain: 'sensor' } } },
+      { name: 'show_speed', selector: { boolean: {} } },
+      { name: 'speed_unit', selector: { text: {} } },
       { name: 'language', selector: { select: { mode: 'dropdown', options: [
-        { value: 'auto', label: 'Auto (HA language)' },
+        { value: 'auto', label: strings.auto },
         { value: 'cs', label: 'Čeština' },
         { value: 'en', label: 'English' },
       ] } } },
@@ -353,180 +405,166 @@ class WuWindCompassCardEditor extends HTMLElement {
     ];
   }
 
-  _render() {
-    if (!this.shadowRoot) return;
-    this.shadowRoot.innerHTML = '';
-
+  _build() {
     const style = document.createElement('style');
     style.textContent = `
-      :host { display:block; }
+      :host { display: block; }
       ha-form { padding: 0 6px 6px; }
-      .color-section { padding: 0 6px 10px; }
-      .color-title { font-weight: 600; margin: 6px 0 8px; }
-      .color-row { display: grid; grid-template-columns: 130px 1fr; gap: 8px; align-items: center; margin: 6px 0; }
-      .colorwrap { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-      .colorbox { width: 28px; height: 28px; border-radius: 6px; border: 1px solid rgba(0,0,0,0.2); }
-      .color-text { width: 200px; max-width: 100%; }
-      input[type="color"] { width: 46px; height: 34px; padding: 0; border: none; background: transparent; }
+      .colors { padding: 0 6px 10px; }
+      h3 { font: inherit; font-weight: 600; margin: 6px 0 8px; }
+      .color-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+        gap: 8px;
+      }
+      .color-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+      .swatch { width: 20px; height: 20px; border-radius: 4px; background-color: currentColor;
+        border: 1px solid var(--divider-color, #808080); }
+      .color-text { flex: 1 1 9rem; min-width: 0; }
+      input[type="color"] { box-sizing: border-box; width: 44px; height: 44px;
+        padding: 2px; border: 0; background: transparent; cursor: pointer; }
     `;
 
     const form = document.createElement('ha-form');
-    form.schema = this._schema();
-    form.data = this._exportData(this._config);
     form.hass = this._hass;
-    form.addEventListener('value-changed', (ev) => {
-      ev.stopPropagation();
-      const v = ev.detail.value || {};
-      const cfg = this._importData(v);
-      this._config = cfg;
-      this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: cfg }, bubbles: true, composed: true }));
+    form.addEventListener('value-changed', (event) => {
+      event.stopPropagation();
+      if (!event.detail?.value) return;
+      const data = event.detail.value;
+      const config = { ...this._config };
+      // HA form events include the whole form. Preserve YAML fields outside its schema.
+      for (const { name } of form.schema) {
+        if (data[name] === this._formData[name]) continue;
+        if (data[name] === undefined || (name === 'language' && data[name] === 'auto')) {
+          delete config[name];
+        } else {
+          config[name] = data[name];
+        }
+      }
+      this._commitConfig(config);
     });
 
-    this.shadowRoot.appendChild(style);
-    this.shadowRoot.appendChild(form);
+    const colors = document.createElement('section');
+    colors.className = 'colors';
+    const title = document.createElement('h3');
+    const grid = document.createElement('div');
+    grid.className = 'color-grid';
+    colors.append(title, grid);
 
-    const colors = this._renderColorSection();
-    if (colors) this.shadowRoot.appendChild(colors);
+    this._form = form;
+    this._colorTitle = title;
+    this._colorRows = Object.entries(COLORS).map(([key, color]) => {
+      const row = this._buildColorRow(key, color);
+      grid.appendChild(row.element);
+      return row;
+    });
+    this.shadowRoot.append(style, form, colors);
   }
 
-  _renderColorSection() {
-    const cfg = this._exportData(this._config);
-    const section = document.createElement('div');
-    section.className = 'color-section';
+  _buildColorRow(key, color) {
+    const element = document.createElement('div');
+    element.className = 'color-row';
 
-    const title = document.createElement('div');
-    title.className = 'color-title';
-    title.textContent = 'Barvy';
-    section.appendChild(title);
+    const swatch = document.createElement('span');
+    swatch.className = 'swatch';
+    swatch.setAttribute('aria-hidden', 'true');
 
-    const hasHaColorPicker = !!customElements.get('ha-color-picker');
-    const fields = [
-      { key: 'wedge_color', label: 'Směr (šipka)', fallback: '#03a9f4' },
-      { key: 'segment_color', label: 'Segmenty', fallback: '#80d6f7' },
-      { key: 'outer_stroke', label: 'Vnější kruh', fallback: '#9e9e9e' },
-      { key: 'label_color', label: 'Popisky', fallback: '#9e9e9e' },
-      { key: 'center_text_color', label: 'Střed', fallback: '#ffffff' },
-      { key: 'speed_color', label: 'Rychlost', fallback: '#9e9e9e' },
-    ];
+    const picker = document.createElement('input');
+    picker.type = 'color';
+    picker.value = color.picker;
 
-    for (const field of fields) {
-      const row = document.createElement('div');
-      row.className = 'color-row';
+    const field = document.createElement('ha-textfield');
+    field.className = 'color-text';
 
-      const label = document.createElement('div');
-      label.textContent = field.label;
-
-      const applyValue = (value) => {
-        const v = String(value || '');
-        const next = { ...this._config, [field.key]: v };
-        this._config = next;
-        if (this._isHex(v)) {
-          if (hasHaColorPicker) {
-            colorPicker.value = v;
-          } else {
-            colorPicker.value = v;
-          }
-        }
-        textInput.value = v;
-        colorBox.style.background = v || '';
-        this.dispatchEvent(new CustomEvent('config-changed', { detail: { config: next }, bubbles: true, composed: true }));
-      };
-
-      const previewValue = (value) => {
-        const v = String(value || '');
-        if (this._isHex(v)) {
-          colorPicker.value = v;
-        }
-        textInput.value = v;
-        colorBox.style.background = v || '';
-      };
-
-      const colorWrap = document.createElement('div');
-      colorWrap.className = 'colorwrap';
-
-      const colorBox = document.createElement('div');
-      colorBox.className = 'colorbox';
-      colorBox.style.background = cfg[field.key] || '';
-
-      const textInput = document.createElement('ha-textfield');
-      textInput.label = 'barva';
-      textInput.value = cfg[field.key] || '';
-      textInput.className = 'color-text';
-
-      let colorPicker;
-      const hexLike = this._cssColorToHex(cfg[field.key], section) || this._toHexOrFallback(cfg[field.key], field.fallback);
-      if (hasHaColorPicker) {
-        colorPicker = document.createElement('ha-color-picker');
-        colorPicker.value = hexLike;
-        colorPicker.addEventListener('value-changed', (ev) => previewValue(ev.detail?.value || hexLike));
-        colorPicker.addEventListener('change', (ev) => applyValue(ev.detail?.value || colorPicker.value || hexLike));
-      } else {
-        colorPicker = document.createElement('input');
-        colorPicker.type = 'color';
-        colorPicker.value = hexLike;
-        colorPicker.addEventListener('input', (ev) => previewValue(ev.target.value));
-        colorPicker.addEventListener('change', (ev) => applyValue(ev.target.value));
+    const row = { element, key, color, swatch, picker, field };
+    const updatePicker = () => {
+      const rgb = getComputedStyle(swatch).color.match(/^rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      picker.value = rgb
+        ? '#' + rgb.slice(1).map((part) => Number(part).toString(16).padStart(2, '0')).join('')
+        : color.picker;
+    };
+    picker.addEventListener('focus', updatePicker);
+    picker.addEventListener('pointerdown', updatePicker);
+    picker.addEventListener('input', () => {
+      field.value = picker.value;
+      swatch.style.color = picker.value;
+      field.invalid = false;
+    });
+    picker.addEventListener('change', () => this._commitColor(row, picker.value));
+    field.addEventListener('input', () => {
+      const value = field.value.trim();
+      if (!value || validColor(value)) {
+        swatch.style.color = value || color.value;
+        field.invalid = false;
       }
+    });
+    field.addEventListener('change', () => this._commitColor(row, field.value));
 
-      textInput.addEventListener('change', (ev) => applyValue(ev.target.value));
-      textInput.addEventListener('input', (ev) => applyValue(ev.target.value));
-
-      row.appendChild(label);
-      const right = document.createElement('div');
-      right.appendChild(colorWrap);
-      colorWrap.appendChild(colorBox);
-      colorWrap.appendChild(colorPicker);
-      colorWrap.appendChild(textInput);
-      row.appendChild(right);
-      section.appendChild(row);
-    }
-
-    return section;
+    element.append(swatch, picker, field);
+    return row;
   }
 
-  _isHex(v) {
-    return typeof v === 'string' && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(v);
-  }
-
-  _cssColorToHex(colorStr, scopeEl) {
-    try {
-      const probe = document.createElement('span');
-      probe.style.position = 'absolute';
-      probe.style.left = '-9999px';
-      probe.style.top = '-9999px';
-      probe.style.opacity = '0';
-      probe.style.color = String(colorStr || '');
-      (scopeEl || this.shadowRoot || document.body).appendChild(probe);
-      const cs = getComputedStyle(probe).color;
-      probe.remove();
-      const m = cs.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
-      if (!m) return '';
-      const toHex = (n) => String(Number(n).toString(16)).padStart(2, '0');
-      return `#${toHex(m[1])}${toHex(m[2])}${toHex(m[3])}`;
-    } catch (e) {
-      return '';
+  _syncLanguage() {
+    const language = resolveLanguage(this._hass);
+    if (language === this._language) return;
+    this._language = language;
+    const strings = I18N[language];
+    this._form.computeLabel = (item) => strings.fields[item.name];
+    this._form.schema = this._schema(strings);
+    this._colorTitle.textContent = strings.colors;
+    for (const { key, picker, field } of this._colorRows) {
+      picker.setAttribute('aria-label', strings.fields[key]);
+      field.label = strings.fields[key];
+      field.errorMessage = language === 'cs' ? 'Zadejte platnou barvu CSS.' : 'Enter a valid CSS color.';
     }
   }
 
-  _toHexOrFallback(v, fallback) {
-    return this._isHex(v) ? v : fallback;
+  _syncConfig() {
+    this._syncLanguage();
+    const data = {};
+    for (const { name } of this._form.schema) data[name] = this._config[name];
+    data.language = this._config.language || 'auto';
+    data.show_speed = this._config.show_speed !== false;
+    if (!this._formData || Object.keys(data).some((key) => data[key] !== this._formData[key])) {
+      this._formData = data;
+      this._form.data = data;
+    }
+
+    for (const row of this._colorRows) {
+      const stored = this._config[row.key];
+      if (row.initialized && row.stored === stored) continue;
+      row.stored = stored;
+      row.initialized = true;
+      row.field.value = typeof stored === 'string' ? stored : row.color.value;
+      row.field.invalid = false;
+      row.swatch.style.color = validColor(stored) ? stored : row.color.value;
+    }
   }
 
-  _exportData(cfg) {
-    const out = { ...cfg };
-    if (!out.wedge_color) out.wedge_color = 'var(--accent-color)';
-    if (!out.segment_color) out.segment_color = 'rgba(3, 169, 244, 0.18)';
-    if (!out.outer_stroke) out.outer_stroke = 'var(--ha-card-border-color, rgba(127,127,127,0.35))';
-    if (!out.label_color) out.label_color = 'var(--secondary-text-color)';
-    if (!out.center_text_color) out.center_text_color = 'var(--primary-text-color)';
-    if (!out.speed_color) out.speed_color = 'var(--secondary-text-color)';
-    if (!out.language) out.language = 'auto';
-    return out;
+  _commitColor(row, input) {
+    const value = input.trim();
+    if (value && !validColor(value)) {
+      row.field.invalid = true;
+      return;
+    }
+    row.field.invalid = false;
+    const config = { ...this._config };
+    if (!value) {
+      delete config[row.key];
+      row.field.value = row.color.value;
+      row.swatch.style.color = row.color.value;
+    } else if (value !== row.color.value || row.key in this._config) {
+      config[row.key] = value;
+    }
+    this._commitConfig(config);
   }
-  _importData(v) {
-    const cfg = { ...v };
-    if (cfg.language === 'auto') delete cfg.language; // let card auto-detect
-    return cfg;
+
+  _commitConfig(config) {
+    const keys = Object.keys(config);
+    if (keys.length === Object.keys(this._config).length && keys.every((key) => config[key] === this._config[key])) return;
+    this._config = config;
+    this._syncConfig();
+    this.dispatchEvent(new CustomEvent('config-changed', { detail: { config }, bubbles: true, composed: true }));
   }
 }
 

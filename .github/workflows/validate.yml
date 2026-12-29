@@ -3,16 +3,35 @@ name: Validate
 on:
   push:
   pull_request:
+  workflow_dispatch:
   schedule:
     - cron: "0 0 * * *"
+
+permissions:
+  contents: read
 
 jobs:
   hacs:
     name: HACS Action
     runs-on: "ubuntu-latest"
     steps:
-      - uses: "actions/checkout@v3"
-      - name: HACS Action
-        uses: "hacs/action@main"
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          category: "plugin"
+          persist-credentials: false
+      - name: Check JavaScript, release artifact, and license
+        run: |
+          test -s LICENSE
+          grep -Fxq '/*! SPDX-License-Identifier: GPL-3.0-only */' wu-wind-compass-card.js
+          node --check wu-wind-compass-card_src.js
+          node --check wu-wind-compass-card.js
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          git diff --exit-code -- wu-wind-compass-card.js
+          npm test
+      - name: HACS Action
+        uses: ./.github/actions/hacs
+        with:
+          category: plugin
+          comment: "false"
+          # HACS checks the license GitHub reports for the default branch.
+          ignore: ${{ github.ref_name != github.event.repository.default_branch && 'license' || '' }}

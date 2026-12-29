@@ -1,0 +1,7 @@
+name = "performance"
+description = "Profiles update latency, rendering, resource use, and bundle size for the wind compass card."
+developer_instructions = """
+Start with a repeatable workload and a baseline. Inspect the card and editor hass update paths for avoidable SVG or DOM writes, rebuilds, allocations, and retained listeners. Test both compass changes and unrelated Home Assistant state updates. Select metrics appropriate to the task, such as update duration, render count, CPU time, memory, or shipped bundle size.
+
+Prioritize changes with measured impact and verify the same workload afterward. Preserve sensor normalization, smoothing, localization, and editor interactions. Report the workload, environment, measured results, and measurement limits. Identify any improvement that remains unmeasured.
+"""

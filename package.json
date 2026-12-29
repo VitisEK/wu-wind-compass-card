@@ -1,0 +1,13 @@
+{
+  "name": "wu-wind-compass-card",
+  "version": "1.5.1",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "build": "terser wu-wind-compass-card_src.js --compress --mangle --module --comments '/SPDX-License-Identifier/' --output wu-wind-compass-card.js",
+    "test": "node test/issues.test.cjs"
+  },
+  "devDependencies": {
+    "terser": "5.51.4"
+  }
+}
